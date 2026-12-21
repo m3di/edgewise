@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "edgewise": {
+      "command": "go",
+      "args": ["run", "./cmd/edgewise", "mcp"]
+    }
+  }
+}

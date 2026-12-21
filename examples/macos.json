@@ -1,0 +1,44 @@
+{
+  "hub": "http://127.0.0.1:7777",
+  "name": "my-mac",
+  "kind": "laptop",
+  "interval": "60s",
+  "auto_approve": ["advice", "top_cpu", "top_memory", "disk_usage"],
+  "actions": [
+    {
+      "name": "top_cpu",
+      "description": "List the 15 processes using the most CPU (read-only).",
+      "risk": "low",
+      "command": ["sh", "-c", "ps -Ao pid,pcpu,pmem,comm -r | head -16"]
+    },
+    {
+      "name": "top_memory",
+      "description": "List the 15 processes using the most memory (read-only).",
+      "risk": "low",
+      "command": ["sh", "-c", "ps -Ao pid,rss,pmem,comm -m | head -16"]
+    },
+    {
+      "name": "disk_usage",
+      "description": "Show the largest folders in one directory of your home (read-only).",
+      "risk": "low",
+      "params": {
+        "dir": { "type": "string", "enum": ["Downloads", "Library/Caches", "Desktop", "Documents"] }
+      },
+      "command": ["sh", "-c", "du -xh -d1 \"$HOME/$EDGEWISE_PARAM_DIR\" 2>/dev/null | sort -h | tail -15"]
+    },
+    {
+      "name": "low_power_mode",
+      "description": "Turn macOS Low Power Mode on (1) or off (0). Needs a sudoers rule for pmset.",
+      "risk": "medium",
+      "params": { "enabled": { "type": "int", "min": 0, "max": 1 } },
+      "command": ["sudo", "-n", "pmset", "-a", "lowpowermode", "{{enabled}}"]
+    },
+    {
+      "name": "quit_app",
+      "description": "Ask an app from an allowlist to quit normally (it can save its work).",
+      "risk": "medium",
+      "params": { "app": { "type": "string", "enum": ["Google Chrome", "Slack", "Docker", "Spotify"] } },
+      "command": ["osascript", "-e", "on run argv\ntell application (item 1 of argv) to quit\nend run", "{{app}}"]
+    }
+  ]
+}

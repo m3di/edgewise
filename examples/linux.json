@@ -1,0 +1,49 @@
+{
+  "hub": "http://127.0.0.1:7777",
+  "name": "my-pi",
+  "kind": "raspberry-pi",
+  "interval": "60s",
+  "auto_approve": ["advice", "top_memory", "disk_usage", "throttle_status"],
+  "actions": [
+    {
+      "name": "top_memory",
+      "description": "List the 15 processes using the most memory (read-only).",
+      "risk": "low",
+      "command": ["sh", "-c", "ps -eo pid,rss,pmem,comm --sort=-rss | head -16"]
+    },
+    {
+      "name": "disk_usage",
+      "description": "Show the largest directories under a path (read-only).",
+      "risk": "low",
+      "params": { "path": { "type": "string", "enum": ["/home", "/var", "/var/log", "/tmp"] } },
+      "command": ["sh", "-c", "du -xh -d1 \"$EDGEWISE_PARAM_PATH\" 2>/dev/null | sort -h | tail -15"]
+    },
+    {
+      "name": "throttle_status",
+      "description": "Raspberry Pi: report under-voltage and thermal throttling flags (read-only).",
+      "risk": "low",
+      "command": ["vcgencmd", "get_throttled"]
+    },
+    {
+      "name": "set_cpu_governor",
+      "description": "Set the CPU frequency governor on all cores. Needs a sudoers rule for tee on scaling_governor.",
+      "risk": "medium",
+      "params": { "governor": { "type": "string", "enum": ["powersave", "ondemand", "schedutil", "performance"] } },
+      "command": ["sh", "-c", "for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo \"$EDGEWISE_PARAM_GOVERNOR\" | sudo -n tee \"$f\" >/dev/null || exit 1; done; cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"]
+    },
+    {
+      "name": "restart_service",
+      "description": "Restart one systemd service from an allowlist. Needs a sudoers rule for systemctl restart.",
+      "risk": "medium",
+      "params": { "service": { "type": "string", "enum": ["NetworkManager", "bluetooth", "avahi-daemon"] } },
+      "command": ["sudo", "-n", "systemctl", "restart", "{{service}}"]
+    },
+    {
+      "name": "vacuum_journal",
+      "description": "Shrink the systemd journal to a size limit in megabytes.",
+      "risk": "medium",
+      "params": { "max_mb": { "type": "int", "min": 50, "max": 2000 } },
+      "command": ["sh", "-c", "sudo -n journalctl --vacuum-size=\"${EDGEWISE_PARAM_MAX_MB}M\""]
+    }
+  ]
+}

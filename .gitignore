@@ -1,0 +1,5 @@
+/edgewise
+/dist/
+*-state.json
+edgewise-agent.json
+.edgewise-hub/
