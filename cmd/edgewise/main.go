@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,8 @@ Usage:
   edgewise hub   [--listen 127.0.0.1:7777] [--data DIR] [--tls-cert F --tls-key F]
   edgewise agent [--config edgewise-agent.json]
   edgewise mcp   [--hub http://127.0.0.1:7777] [--token-file FILE]
+  edgewise call  <tool> ['{"json":"args"}']   run one MCP tool once (list_devices, get_device, ...)
+  edgewise relay [--to 127.0.0.1:7777]      pipe stdin/stdout to the hub (target of an agent's hub_command)
   edgewise telemetry    print this machine's telemetry snapshot
   edgewise version
 
@@ -52,6 +55,10 @@ func main() {
 		err = runAgent(ctx, os.Args[2:])
 	case "mcp":
 		err = runMCP(ctx, os.Args[2:])
+	case "call":
+		err = runCall(ctx, os.Args[2:])
+	case "relay":
+		err = runRelay(os.Args[2:])
 	case "telemetry":
 		b, _ := json.MarshalIndent(agent.Collect(), "", "  ")
 		fmt.Println(string(b))
@@ -134,8 +141,8 @@ func runAgent(ctx context.Context, args []string) error {
 	return agent.Run(ctx, cfg)
 }
 
-func runMCP(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
+func operatorClient(name string, args []string) (*mcp.Client, []string, error) {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	hubURL := fs.String("hub", envOr("EDGEWISE_HUB", "http://127.0.0.1:7777"), "hub URL")
 	tokenFile := fs.String("token-file", filepath.Join(defaultHubDir(), "admin_token"), "file holding the operator token")
 	_ = fs.Parse(args)
@@ -143,11 +150,69 @@ func runMCP(ctx context.Context, args []string) error {
 	if token == "" {
 		b, err := os.ReadFile(*tokenFile)
 		if err != nil {
-			return fmt.Errorf("no operator token: set EDGEWISE_ADMIN_TOKEN or --token-file (%v)", err)
+			return nil, nil, fmt.Errorf("no operator token: set EDGEWISE_ADMIN_TOKEN or --token-file (%v)", err)
 		}
 		token = strings.TrimSpace(string(b))
 	}
-	return mcp.Serve(ctx, os.Stdin, os.Stdout, mcp.NewClient(*hubURL, token))
+	return mcp.NewClient(*hubURL, token), fs.Args(), nil
+}
+
+func runMCP(ctx context.Context, args []string) error {
+	c, _, err := operatorClient("mcp", args)
+	if err != nil {
+		return err
+	}
+	return mcp.Serve(ctx, os.Stdin, os.Stdout, c)
+}
+
+func runCall(ctx context.Context, args []string) error {
+	c, rest, err := operatorClient("call", args)
+	if err != nil {
+		return err
+	}
+	if len(rest) < 1 || len(rest) > 2 {
+		return errors.New("usage: edgewise call [--hub URL] <tool> ['{json arguments}']  (use - to read arguments from stdin)")
+	}
+	var raw json.RawMessage
+	if len(rest) == 2 {
+		arg := rest[1]
+		if arg == "-" {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				return err
+			}
+			arg = string(b)
+		}
+		if !json.Valid([]byte(arg)) {
+			return errors.New("arguments must be a JSON object")
+		}
+		raw = json.RawMessage(arg)
+	}
+	out, err := mcp.CallTool(ctx, c, rest[0], raw)
+	if err != nil {
+		return err
+	}
+	fmt.Println(out)
+	return nil
+}
+
+// runRelay connects stdin/stdout to the hub's TCP address. An agent reaches a
+// hub that is not exposed to the network by running this through a channel it
+// opens itself, such as: kubectl exec -i <pod> -- edgewise relay.
+func runRelay(args []string) error {
+	fs := flag.NewFlagSet("relay", flag.ExitOnError)
+	to := fs.String("to", "127.0.0.1:7777", "hub address")
+	_ = fs.Parse(args)
+	conn, err := net.DialTimeout("tcp", *to, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(conn, os.Stdin); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(os.Stdout, conn); done <- struct{}{} }()
+	<-done // either side closing ends the relay
+	return nil
 }
 
 func envOr(k, def string) string {

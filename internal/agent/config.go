@@ -26,11 +26,22 @@ type LocalAction struct {
 	// "sh -c" scripts, use the environment variable, quoted.
 	Command        []string `json:"command"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	// Dir is the working directory ("~/" is expanded). Default: the agent's.
+	Dir string `json:"dir,omitempty"`
+	// Stdin names a parameter whose value is written to the command's stdin.
+	// A "text" parameter (multi-line, such as a patch) must be passed this way.
+	Stdin string `json:"stdin,omitempty"`
+	// MaxOutputBytes caps the output sent back (default 8000, at most 1 MiB).
+	MaxOutputBytes int `json:"max_output_bytes,omitempty"`
 }
 
 // Config is the agent's configuration file.
 type Config struct {
-	Hub         string        `json:"hub"`
+	Hub string `json:"hub"`
+	// HubCommand, if set, is run for every connection to the hub, and its
+	// stdin/stdout carry the connection (like ssh's ProxyCommand). Use it to
+	// reach a hub through, for example, "kubectl exec -i ... edgewise relay".
+	HubCommand  []string      `json:"hub_command,omitempty"`
 	EnrollToken string        `json:"enroll_token,omitempty"`
 	Name        string        `json:"name,omitempty"`
 	Kind        string        `json:"kind,omitempty"`
@@ -108,6 +119,24 @@ func (c *Config) validate() error {
 		if a.TimeoutSeconds < 0 {
 			return fmt.Errorf("action %q: timeout_seconds must be positive", a.Name)
 		}
+		if a.MaxOutputBytes < 0 || a.MaxOutputBytes > 1<<20 {
+			return fmt.Errorf("action %q: max_output_bytes must be between 0 and 1048576", a.Name)
+		}
+		if a.Stdin != "" {
+			if _, ok := a.Params[a.Stdin]; !ok {
+				return fmt.Errorf("action %q: stdin names no declared parameter %q", a.Name, a.Stdin)
+			}
+		}
+		for pn, ps := range a.Params {
+			if ps.Type == "text" && a.Stdin != pn {
+				return fmt.Errorf("action %q: text parameter %q must be passed on stdin (\"stdin\": %q)", a.Name, pn, pn)
+			}
+		}
+		if a.Dir != "" {
+			if _, err := expandHome(a.Dir); err != nil {
+				return fmt.Errorf("action %q: dir: %w", a.Name, err)
+			}
+		}
 	}
 	m := c.Manifest()
 	if err := m.Validate(); err != nil {
@@ -145,7 +174,19 @@ func (c *Config) local(name string) *LocalAction {
 
 func (c *Config) autoApproves(name string) bool { return slices.Contains(c.AutoApprove, name) }
 
+func expandHome(p string) (string, error) {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
+	}
+	return p, nil
+}
+
 // buildCommand turns a local action and validated params into argv and env.
+// Text parameters go only to stdin, never into argv or the environment.
 func buildCommand(a *LocalAction, params map[string]any) (argv, env []string) {
 	for _, arg := range a.Command {
 		if m := placeholderRe.FindStringSubmatch(arg); m != nil {
@@ -159,7 +200,7 @@ func buildCommand(a *LocalAction, params map[string]any) (argv, env []string) {
 		argv = append(argv, arg)
 	}
 	for k, v := range params {
-		if v != nil {
+		if v != nil && a.Params[k].Type != "text" {
 			env = append(env, "EDGEWISE_PARAM_"+strings.ToUpper(k)+"="+paramString(v))
 		}
 	}

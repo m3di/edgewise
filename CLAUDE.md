@@ -12,7 +12,8 @@ Go, no third-party dependencies. A single binary: `edgewise hub|agent|mcp|teleme
 The AI side can only **propose** typed actions from a device's own manifest. Never add:
 - an MCP tool or hub endpoint that executes something, or that sends a command, script or file path to run;
 - a generic "run shell" action, or a way for the hub to change a device's manifest or commands;
-- a connection from the hub to a device (devices always connect out);
+- a connection from the hub to a device (devices always connect out, directly or through their own `hub_command`);
+- anything on the device side that needs an AI provider or account (devices run only the agent);
 - auto-approval of anything above `low` risk, or approval by anyone except the device's owner.
 
 The agent re-validates every proposal against its own config and verifies the hub's signature. Keep both checks.

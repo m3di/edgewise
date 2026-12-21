@@ -78,3 +78,18 @@ func TestExampleConfigsAreValid(t *testing.T) {
 		}
 	}
 }
+
+func TestTextParamsOnlyOnStdin(t *testing.T) {
+	bad := `{"hub":"http://h","actions":[{"name":"x","risk":"medium","params":{"p":{"type":"text"}},"command":["git","apply"]}]}`
+	if _, err := LoadConfig(writeConfig(t, bad)); err == nil {
+		t.Fatal("text parameter not on stdin was accepted")
+	}
+	a := &LocalAction{
+		ActionSpec: protocol.ActionSpec{Name: "x", Params: map[string]protocol.ParamSpec{"p": {Type: "text"}}},
+		Stdin:      "p", Command: []string{"git", "apply", "-"},
+	}
+	argv, env := buildCommand(a, map[string]any{"p": "--- a\n+++ b\n"})
+	if len(env) != 0 || !slices.Equal(argv, []string{"git", "apply", "-"}) {
+		t.Fatalf("text leaked into argv/env: %q %q", argv, env)
+	}
+}

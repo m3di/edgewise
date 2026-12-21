@@ -31,7 +31,8 @@ import (
 
 const (
 	historyLen      = 120
-	maxBody         = 1 << 20
+	maxBody         = 4 << 20
+	maxOutput       = 1 << 20
 	onlineWindow    = 3 * time.Minute
 	defaultTTL      = 60 // minutes
 	maxTTL          = 24 * 60
@@ -484,7 +485,7 @@ func (h *Hub) outcomeH(w http.ResponseWriter, r *http.Request, id string) {
 		httpError(w, http.StatusConflict, "proposal is "+rec.Status)
 		return
 	}
-	o.Output = protocol.Clean(o.Output, 8000)
+	o.Output = protocol.Clean(o.Output, maxOutput)
 	o.Error = protocol.Clean(o.Error, 2000)
 	o.At = h.Now()
 	rec.Outcome = &o

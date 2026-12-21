@@ -1,0 +1,83 @@
+{
+  "hub": "http://hub",
+  "hub_command": ["ssh", "you@hub-host", "edgewise", "relay"],
+  "name": "my-laptop",
+  "kind": "laptop",
+  "interval": "60s",
+  "auto_approve": ["advice", "project_files", "read_file", "search", "git_status", "git_diff", "git_log"],
+  "actions": [
+    {
+      "name": "project_files",
+      "description": "List the project's files (tracked and untracked, not git-ignored).",
+      "risk": "low",
+      "dir": "~/Projects/your-project",
+      "max_output_bytes": 262144,
+      "command": ["git", "ls-files", "--cached", "--others", "--exclude-standard"]
+    },
+    {
+      "name": "read_file",
+      "description": "Read one file inside the project. Git-ignored files (.env, secrets) and anything outside the project are refused.",
+      "risk": "low",
+      "dir": "~/Projects/your-project",
+      "max_output_bytes": 524288,
+      "params": {
+        "path": {
+          "type": "string",
+          "description": "Path relative to the project root.",
+          "pattern": "(?:\\.?[A-Za-z0-9_@+][A-Za-z0-9_.@+-]*/)*\\.?[A-Za-z0-9_@+][A-Za-z0-9_.@+-]*"
+        }
+      },
+      "command": ["sh", "-c", "root=$(pwd -P); p=$(realpath \"$EDGEWISE_PARAM_PATH\") || exit 2; case \"$p\" in \"$root\"/*) ;; *) echo 'refused: outside the project' >&2; exit 3;; esac; if git check-ignore -q \"$p\"; then echo 'refused: git-ignored file' >&2; exit 4; fi; cat \"$p\""]
+    },
+    {
+      "name": "search",
+      "description": "Search the project for a regular expression (git grep, skips ignored files).",
+      "risk": "low",
+      "dir": "~/Projects/your-project",
+      "max_output_bytes": 131072,
+      "params": { "pattern": { "type": "string" } },
+      "command": ["git", "grep", "-n", "-I", "--untracked", "-e", "{{pattern}}"]
+    },
+    {
+      "name": "git_status",
+      "description": "Show the branch and changed files.",
+      "risk": "low",
+      "dir": "~/Projects/your-project",
+      "command": ["git", "status", "--short", "--branch"]
+    },
+    {
+      "name": "git_diff",
+      "description": "Show uncommitted changes.",
+      "risk": "low",
+      "dir": "~/Projects/your-project",
+      "max_output_bytes": 524288,
+      "command": ["git", "diff"]
+    },
+    {
+      "name": "git_log",
+      "description": "Show the last 30 commits.",
+      "risk": "low",
+      "dir": "~/Projects/your-project",
+      "command": ["git", "log", "--oneline", "-n", "30"]
+    },
+    {
+      "name": "apply_patch",
+      "description": "Apply a unified diff to the working tree (git apply). You see the whole patch before approving; nothing is committed.",
+      "risk": "medium",
+      "dir": "~/Projects/your-project",
+      "params": { "patch": { "type": "text", "description": "A unified diff relative to the project root (git diff format)." } },
+      "stdin": "patch",
+      "command": ["git", "apply", "--recount", "--whitespace=nowarn", "-"]
+    },
+    {
+      "name": "run",
+      "description": "Run one of the project's own commands. Edit the list to match the project. This runs code that patches may have changed.",
+      "risk": "medium",
+      "dir": "~/Projects/your-project",
+      "timeout_seconds": 600,
+      "max_output_bytes": 131072,
+      "params": { "command": { "type": "string", "enum": ["npm test", "npm run build", "npm run lint"] } },
+      "command": ["sh", "-c", "$EDGEWISE_PARAM_COMMAND 2>&1"]
+    }
+  ]
+}

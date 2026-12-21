@@ -26,7 +26,7 @@ import (
 )
 
 // Version is the edgewise release version.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // Risk levels an action can declare.
 const (
@@ -63,7 +63,7 @@ var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // ParamSpec describes one parameter of an action.
 type ParamSpec struct {
-	Type        string   `json:"type"` // string | int | bool
+	Type        string   `json:"type"` // string | text | int | bool
 	Description string   `json:"description,omitempty"`
 	Enum        []string `json:"enum,omitempty"`    // string: allowed values
 	Pattern     string   `json:"pattern,omitempty"` // string: regexp the whole value must match
@@ -142,9 +142,9 @@ func (m Manifest) Validate() error {
 						return fmt.Errorf("action %q parameter %q: bad pattern: %v", a.Name, pn, err)
 					}
 				}
-			case "int", "bool":
+			case "text", "int", "bool":
 			default:
-				return fmt.Errorf("action %q parameter %q: type must be string, int or bool", a.Name, pn)
+				return fmt.Errorf("action %q parameter %q: type must be string, text, int or bool", a.Name, pn)
 			}
 		}
 	}
@@ -162,6 +162,9 @@ func compilePattern(p string) (*regexp.Regexp, error) {
 
 // MaxStringParam is the longest string parameter value accepted.
 const MaxStringParam = 256
+
+// MaxTextParam is the longest text parameter (multi-line, such as a patch).
+const MaxTextParam = 256 << 10
 
 // ValidateParams checks params against an action's parameter specs. Unknown
 // parameters, missing required ones and values out of spec are rejected.
@@ -212,6 +215,22 @@ func ValidateParams(spec ActionSpec, params map[string]any) error {
 				}
 				if !re.MatchString(s) {
 					return fmt.Errorf("parameter %q must match %s", name, ps.Pattern)
+				}
+			}
+		case "text":
+			s, ok := v.(string)
+			if !ok {
+				return fmt.Errorf("parameter %q must be a string", name)
+			}
+			if len(s) > MaxTextParam {
+				return fmt.Errorf("parameter %q is longer than %d bytes", name, MaxTextParam)
+			}
+			if !utf8.ValidString(s) {
+				return fmt.Errorf("parameter %q is not valid UTF-8", name)
+			}
+			for _, r := range s {
+				if unicode.IsControl(r) && r != '\n' && r != '\t' {
+					return fmt.Errorf("parameter %q contains control characters other than newline and tab", name)
 				}
 			}
 		case "int":

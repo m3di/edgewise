@@ -15,6 +15,7 @@ func TestValidateParams(t *testing.T) {
 		"n":     {Type: "int", Min: &lo, Max: &hi},
 		"label": {Type: "string", Pattern: "[a-z]+", Optional: true},
 		"on":    {Type: "bool", Optional: true},
+		"patch": {Type: "text", Optional: true},
 	}}
 	cases := []struct {
 		name   string
@@ -31,6 +32,8 @@ func TestValidateParams(t *testing.T) {
 		{"pattern", map[string]any{"mode": "a", "n": float64(1), "label": "a;rm -rf"}, "must match"},
 		{"bool type", map[string]any{"mode": "a", "n": float64(1), "on": "true"}, "boolean"},
 		{"control", map[string]any{"mode": "a\n", "n": float64(1)}, "control"},
+		{"text ok", map[string]any{"mode": "a", "n": float64(1), "patch": "--- a/x\n+++ b/x\n\tline\n"}, ""},
+		{"text esc", map[string]any{"mode": "a", "n": float64(1), "patch": "x\x1b[2J"}, "control"},
 	}
 	for _, c := range cases {
 		err := ValidateParams(spec, c.params)

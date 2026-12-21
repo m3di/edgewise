@@ -51,7 +51,7 @@ type Agent struct {
 func Run(ctx context.Context, cfg *Config) error {
 	a := &Agent{
 		cfg:         cfg,
-		http:        &http.Client{Timeout: 90 * time.Second},
+		http:        &http.Client{Timeout: 90 * time.Second, Transport: transport(cfg)},
 		in:          bufio.NewReader(os.Stdin),
 		out:         os.Stdout,
 		interactive: stdinIsTerminal(),
@@ -286,10 +286,21 @@ func (a *Agent) show(p protocol.Proposal, spec protocol.ActionSpec) {
 			}
 			sort.Strings(keys)
 			parts := make([]string, 0, len(keys))
+			var blocks []string
 			for _, k := range keys {
-				parts = append(parts, k+"="+protocol.Clean(paramString(p.Params[k]), 0))
+				v := protocol.Clean(paramString(p.Params[k]), 0)
+				if spec.Params[k].Type == "text" || strings.Contains(v, "\n") {
+					blocks = append(blocks, fmt.Sprintf("%s (%d lines):\n  │ %s", k, strings.Count(v, "\n")+1, indent(v, "  │ ")))
+					continue
+				}
+				parts = append(parts, k+"="+v)
 			}
-			fmt.Fprintf(w, "params:   %s\n", strings.Join(parts, " "))
+			if len(parts) > 0 {
+				fmt.Fprintf(w, "params:   %s\n", strings.Join(parts, " "))
+			}
+			for _, b := range blocks {
+				fmt.Fprintf(w, "%-10s%s\n", "", b)
+			}
 		}
 		fmt.Fprintf(w, "why:      %s\n", indent(protocol.Clean(p.Rationale, 4000), "          "))
 	}
@@ -350,7 +361,23 @@ func (a *Agent) execute(ctx context.Context, p protocol.Proposal) protocol.Outco
 	argv, env := buildCommand(la, p.Params)
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), append(env, "EDGEWISE_PROPOSAL_ID="+p.ID)...)
-	buf := &capBuffer{max: 8000}
+	if la.Dir != "" {
+		cmd.Dir, _ = expandHome(la.Dir)
+	}
+	if la.Stdin != "" {
+		if v, ok := p.Params[la.Stdin]; ok && v != nil {
+			in := paramString(v)
+			if la.Params[la.Stdin].Type == "text" && !strings.HasSuffix(in, "\n") {
+				in += "\n" // patches and most text tools need the final newline
+			}
+			cmd.Stdin = strings.NewReader(in)
+		}
+	}
+	limit := 8000
+	if la.MaxOutputBytes > 0 {
+		limit = la.MaxOutputBytes
+	}
+	buf := &capBuffer{max: limit}
 	cmd.Stdout, cmd.Stderr = buf, buf
 	cmd.WaitDelay = 2 * time.Second
 	err := cmd.Run()
